@@ -43,4 +43,3 @@ jobs:
           name: ARTEM-2.0-APK
           path: bin/*.apk
           if-no-files-found: error
-0
