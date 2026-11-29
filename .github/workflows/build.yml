@@ -41,7 +41,8 @@ jobs:
           pip install buildozer cython==0.29.36
 
       - name: Build APK
-        run: buildozer android debug
+        run: |
+          yes | buildozer android debug
         env:
           ANDROIDSDK: ${{ env.ANDROID_HOME }}
 
