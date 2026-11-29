@@ -110,6 +110,7 @@ android.permissions = RECORD_AUDIO, INTERNET
 
 # (int) Target Android API, should be as high as possible.
 android.api = 35
+android.accept_sdk_license = True
 
 # (int) Minimum API your APK / AAB will support.
 android.minapi = 23
