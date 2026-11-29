@@ -1,4 +1,5 @@
 from kivy.app import App
+from kivy.clock import Clock
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.label import Label
 from kivy.uix.button import Button
@@ -7,8 +8,11 @@ from datetime import datetime
 
 
 class ArtemApp(App):
+
     def build(self):
         self.is_running = False
+        self.recognizer = None
+        self.listener = None
 
         layout = BoxLayout(
             orientation="vertical",
@@ -34,15 +38,29 @@ class ArtemApp(App):
         )
         layout.add_widget(self.message)
 
-        send = Button(text="ОТПРАВИТЬ", font_size=20)
+        send = Button(
+            text="ОТПРАВИТЬ",
+            font_size=20
+        )
         send.bind(on_press=self.send_message)
         layout.add_widget(send)
+
+        self.voice_button = Button(
+            text="🎤 ГОВОРИТЬ",
+            font_size=22
+        )
+        self.voice_button.bind(
+            on_press=self.start_listening
+        )
+        layout.add_widget(self.voice_button)
 
         self.start_button = Button(
             text="ЗАПУСТИТЬ АРТЁМ",
             font_size=20
         )
-        self.start_button.bind(on_press=self.start_artem)
+        self.start_button.bind(
+            on_press=self.start_artem
+        )
         layout.add_widget(self.start_button)
 
         return layout
@@ -57,7 +75,188 @@ class ArtemApp(App):
             self.status.text = "АРТЁМ остановлен."
             self.start_button.text = "ЗАПУСТИТЬ АРТЁМ"
 
+    def start_listening(self, instance):
+
+        if not self.is_running:
+            self.status.text = "Сначала запусти Артёма!"
+            return
+
+        try:
+            from android.permissions import (
+                Permission,
+                request_permissions,
+                check_permission
+            )
+
+            if not check_permission(Permission.RECORD_AUDIO):
+                self.status.text = "Запрашиваю доступ к микрофону..."
+
+                request_permissions(
+                    [Permission.RECORD_AUDIO],
+                    self.permission_result
+                )
+                return
+
+            self.create_recognizer()
+
+        except Exception as e:
+            self.status.text = "Ошибка микрофона: " + str(e)
+
+    def permission_result(self, permissions, grants):
+        if grants and grants[0]:
+            Clock.schedule_once(
+                lambda dt: self.create_recognizer(), 0
+            )
+        else:
+            Clock.schedule_once(
+                lambda dt: setattr(
+                    self.status,
+                    "text",
+                    "Нет разрешения на микрофон!"
+                ), 0
+            )
+
+    def create_recognizer(self):
+
+        try:
+            from jnius import (
+                autoclass,
+                PythonJavaClass,
+                java_method
+            )
+            from android.runnable import run_on_ui_thread
+
+            SpeechRecognizer = autoclass(
+                "android.speech.SpeechRecognizer"
+            )
+            RecognizerIntent = autoclass(
+                "android.speech.RecognizerIntent"
+            )
+            Intent = autoclass("android.content.Intent")
+            PythonActivity = autoclass(
+                "org.kivy.android.PythonActivity"
+            )
+
+            activity = PythonActivity.mActivity
+
+            if not SpeechRecognizer.isRecognitionAvailable(activity):
+                self.status.text = "Распознавание речи недоступно!"
+                return
+
+            if self.recognizer is not None:
+                self.recognizer.destroy()
+
+            app = self
+
+            class Listener(PythonJavaClass):
+
+                __javainterfaces__ = [
+                    "android/speech/RecognitionListener"
+                ]
+                __javacontext__ = "app"
+
+                @java_method("(Landroid/os/Bundle;)V")
+                def onReadyForSpeech(self, params):
+                    Clock.schedule_once(
+                        lambda dt: setattr(
+                            app.status, "text", "Слушаю тебя..."
+                        ), 0
+                    )
+
+                @java_method("()V")
+                def onBeginningOfSpeech(self):
+                    pass
+
+                @java_method("(F)V")
+                def onRmsChanged(self, rms):
+                    pass
+
+                @java_method("([B)V")
+                def onBufferReceived(self, buffer):
+                    pass
+
+                @java_method("()V")
+                def onEndOfSpeech(self):
+                    pass
+
+                @java_method("(I)V")
+                def onError(self, error):
+                    Clock.schedule_once(
+                        lambda dt: setattr(
+                            app.status,
+                            "text",
+                            "Не расслышал. Попробуй ещё раз."
+                        ), 0
+                    )
+
+                @java_method("(Landroid/os/Bundle;)V")
+                def onResults(self, results):
+
+                    matches = results.getStringArrayList(
+                        SpeechRecognizer.RESULTS_RECOGNITION
+                    )
+
+                    if matches is not None and matches.size() > 0:
+                        recognized = str(matches.get(0))
+
+                        Clock.schedule_once(
+                            lambda dt: app.voice_text(recognized), 0
+                        )
+
+                @java_method("(Landroid/os/Bundle;)V")
+                def onPartialResults(self, results):
+                    pass
+
+                @java_method("(ILandroid/os/Bundle;)V")
+                def onEvent(self, event_type, params):
+                    pass
+
+            self.listener = Listener()
+
+            self.recognizer = SpeechRecognizer.createSpeechRecognizer(
+                activity
+            )
+
+            self.recognizer.setRecognitionListener(
+                self.listener
+            )
+
+            intent = Intent(
+                RecognizerIntent.ACTION_RECOGNIZE_SPEECH
+            )
+
+            intent.putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+
+            intent.putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE,
+                "ru-RU"
+            )
+
+            intent.putExtra(
+                RecognizerIntent.EXTRA_PARTIAL_RESULTS,
+                False
+            )
+
+            self.status.text = "Запускаю микрофон..."
+
+            self.recognizer.startListening(intent)
+
+        except Exception as e:
+            self.status.text = "Ошибка распознавания: " + str(e)
+
+    def voice_text(self, recognized):
+
+        self.message.text = recognized
+
+        self.status.text = "Ты сказал: " + recognized
+
+        self.send_message(None)
+
     def send_message(self, instance):
+
         message = self.message.text.strip().lower()
 
         if not message:
@@ -70,23 +269,37 @@ class ArtemApp(App):
 
         if "привет" in message:
             answer = "Привет! Рад тебя видеть!"
+
         elif "как дела" in message:
             answer = "У меня всё отлично! Готов помогать."
+
         elif "как тебя зовут" in message:
             answer = "Меня зовут Артём 2.0."
+
         elif "время" in message:
             answer = "Сейчас " + datetime.now().strftime("%H:%M")
+
         elif "помощь" in message:
             answer = "Я умею здороваться и отвечать на простые вопросы."
+
         elif "спасибо" in message:
             answer = "Всегда пожалуйста!"
+
         elif "пока" in message:
             answer = "До встречи!"
+
         else:
             answer = "Я получил твоё сообщение: " + message
 
         self.status.text = "АРТЁМ: " + answer
         self.message.text = ""
+
+    def on_stop(self):
+        if self.recognizer is not None:
+            try:
+                self.recognizer.destroy()
+            except Exception:
+                pass
 
 
 ArtemApp().run()
