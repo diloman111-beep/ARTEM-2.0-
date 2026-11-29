@@ -3,10 +3,13 @@ from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.label import Label
 from kivy.uix.button import Button
 from kivy.uix.textinput import TextInput
+from datetime import datetime
+
 
 class ArtemApp(App):
-
     def build(self):
+        self.is_running = False
+
         layout = BoxLayout(
             orientation="vertical",
             padding=20,
@@ -31,31 +34,59 @@ class ArtemApp(App):
         )
         layout.add_widget(self.message)
 
-        send = Button(
-            text="ОТПРАВИТЬ",
-            font_size=20
-        )
+        send = Button(text="ОТПРАВИТЬ", font_size=20)
         send.bind(on_press=self.send_message)
         layout.add_widget(send)
 
-        start = Button(
+        self.start_button = Button(
             text="ЗАПУСТИТЬ АРТЁМ",
             font_size=20
         )
-        start.bind(on_press=self.start_artem)
-        layout.add_widget(start)
+        self.start_button.bind(on_press=self.start_artem)
+        layout.add_widget(self.start_button)
 
         return layout
 
     def start_artem(self, instance):
-        self.status.text = "АРТЁМ 2.0 запущен!"
+        self.is_running = not self.is_running
+
+        if self.is_running:
+            self.status.text = "АРТЁМ 2.0 запущен!"
+            self.start_button.text = "ОСТАНОВИТЬ АРТЁМ"
+        else:
+            self.status.text = "АРТЁМ остановлен."
+            self.start_button.text = "ЗАПУСТИТЬ АРТЁМ"
 
     def send_message(self, instance):
-        message = self.message.text.strip()
-        if message:
-            self.status.text = "Ты написал: " + message
-            self.message.text = ""
-        else:
+        message = self.message.text.strip().lower()
+
+        if not message:
             self.status.text = "Напиши сообщение!"
+            return
+
+        if not self.is_running:
+            self.status.text = "Сначала запусти Артёма!"
+            return
+
+        if "привет" in message:
+            answer = "Привет! Рад тебя видеть!"
+        elif "как дела" in message:
+            answer = "У меня всё отлично! Готов помогать."
+        elif "как тебя зовут" in message:
+            answer = "Меня зовут Артём 2.0."
+        elif "время" in message:
+            answer = "Сейчас " + datetime.now().strftime("%H:%M")
+        elif "помощь" in message:
+            answer = "Я умею здороваться и отвечать на простые вопросы."
+        elif "спасибо" in message:
+            answer = "Всегда пожалуйста!"
+        elif "пока" in message:
+            answer = "До встречи!"
+        else:
+            answer = "Я получил твоё сообщение: " + message
+
+        self.status.text = "АРТЁМ: " + answer
+        self.message.text = ""
+
 
 ArtemApp().run()
