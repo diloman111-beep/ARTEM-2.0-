@@ -117,156 +117,160 @@ class ArtemApp(App):
             )
 
     def create_recognizer(self):
+        from android.runnable import run_on_ui_thread
 
-        try:
-            from jnius import (
-                autoclass,
-                PythonJavaClass,
-                java_method
-            )
-            from android.runnable import run_on_ui_thread
+        @run_on_ui_thread
+        def create_on_main_thread():
+            try:
+                from jnius import (
+                    autoclass,
+                    PythonJavaClass,
+                    java_method
+                )
 
-            SpeechRecognizer = autoclass(
-                "android.speech.SpeechRecognizer"
-            )
-            RecognizerIntent = autoclass(
-                "android.speech.RecognizerIntent"
-            )
-            Intent = autoclass("android.content.Intent")
-            PythonActivity = autoclass(
-                "org.kivy.android.PythonActivity"
-            )
+                SpeechRecognizer = autoclass(
+                    "android.speech.SpeechRecognizer"
+                )
+                RecognizerIntent = autoclass(
+                    "android.speech.RecognizerIntent"
+                )
+                Intent = autoclass("android.content.Intent")
+                PythonActivity = autoclass(
+                    "org.kivy.android.PythonActivity"
+                )
 
-            activity = PythonActivity.mActivity
+                activity = PythonActivity.mActivity
 
-            if not SpeechRecognizer.isRecognitionAvailable(activity):
-                self.status.text = "Распознавание речи недоступно!"
-                return
+                if not SpeechRecognizer.isRecognitionAvailable(activity):
+                    self.status.text = "Распознавание речи недоступно!"
+                    return
 
-            if self.recognizer is not None:
-                self.recognizer.destroy()
+                if self.recognizer is not None:
+                    self.recognizer.destroy()
+                    self.recognizer = None
 
-            app = self
+                app = self
 
-            class Listener(PythonJavaClass):
+                class Listener(PythonJavaClass):
+                    __javainterfaces__ = [
+                        "android/speech/RecognitionListener"
+                    ]
+                    __javacontext__ = "app"
 
-                __javainterfaces__ = [
-                    "android/speech/RecognitionListener"
-                ]
-                __javacontext__ = "app"
-
-                @java_method("(Landroid/os/Bundle;)V")
-                def onReadyForSpeech(self, params):
-                    Clock.schedule_once(
-                        lambda dt: setattr(
-                            app.status, "text", "Слушаю тебя..."
-                        ), 0
-                    )
-
-                @java_method("()V")
-                def onBeginningOfSpeech(self):
-                    pass
-
-                @java_method("(F)V")
-                def onRmsChanged(self, rms):
-                    pass
-
-                @java_method("([B)V")
-                def onBufferReceived(self, buffer):
-                    pass
-
-                @java_method("()V")
-                def onEndOfSpeech(self):
-                    pass
-
-                @java_method("(I)V")
-                def onError(self, error):
-                    error_messages = {
-                        1: "Тайм-аут сети",
-                        2: "Нет подключения к сети",
-                        3: "Ошибка записи звука",
-                        4: "Ошибка сервера распознавания",
-                        5: "Ошибка клиента распознавания",
-                        6: "Время ожидания голоса истекло",
-                        7: "Речь не распознана",
-                        8: "Распознаватель занят",
-                        9: "Нет разрешения на микрофон",
-                        10: "Слишком много запросов",
-                        11: "Служба распознавания отключена",
-                        12: "Язык не поддерживается",
-                        13: "Русский язык недоступен"
-                    }
-
-                    message = error_messages.get(
-                        int(error),
-                        "Неизвестная ошибка"
-                    )
-
-                    Clock.schedule_once(
-                        lambda dt: setattr(
-                            app.status,
-                            "text",
-                            "Ошибка Android " + str(error) + ": " + message
-                        ), 0
-                    )
-
-                @java_method("(Landroid/os/Bundle;)V")
-                def onResults(self, results):
-
-                    matches = results.getStringArrayList(
-                        SpeechRecognizer.RESULTS_RECOGNITION
-                    )
-
-                    if matches is not None and matches.size() > 0:
-                        recognized = str(matches.get(0))
-
+                    @java_method("(Landroid/os/Bundle;)V")
+                    def onReadyForSpeech(self, params):
                         Clock.schedule_once(
-                            lambda dt: app.voice_text(recognized), 0
+                            lambda dt: setattr(
+                                app.status, "text", "Слушаю тебя..."
+                            ), 0
                         )
 
-                @java_method("(Landroid/os/Bundle;)V")
-                def onPartialResults(self, results):
-                    pass
+                    @java_method("()V")
+                    def onBeginningOfSpeech(self):
+                        pass
 
-                @java_method("(ILandroid/os/Bundle;)V")
-                def onEvent(self, event_type, params):
-                    pass
+                    @java_method("(F)V")
+                    def onRmsChanged(self, rms):
+                        pass
 
-            self.listener = Listener()
+                    @java_method("([B)V")
+                    def onBufferReceived(self, buffer):
+                        pass
 
-            self.recognizer = SpeechRecognizer.createSpeechRecognizer(
-                activity
-            )
+                    @java_method("()V")
+                    def onEndOfSpeech(self):
+                        pass
 
-            self.recognizer.setRecognitionListener(
-                self.listener
-            )
+                    @java_method("(I)V")
+                    def onError(self, error):
+                        messages = {
+                            1: "Тайм-аут сети",
+                            2: "Нет подключения к сети",
+                            3: "Ошибка записи звука",
+                            4: "Ошибка сервера распознавания",
+                            5: "Ошибка клиента распознавания",
+                            6: "Время ожидания голоса истекло",
+                            7: "Речь не распознана",
+                            8: "Распознаватель занят",
+                            9: "Нет разрешения на микрофон",
+                            10: "Слишком много запросов",
+                            11: "Служба распознавания отключена",
+                            12: "Язык не поддерживается",
+                            13: "Русский язык недоступен"
+                        }
 
-            intent = Intent(
-                RecognizerIntent.ACTION_RECOGNIZE_SPEECH
-            )
+                        message = messages.get(
+                            int(error), "Неизвестная ошибка"
+                        )
 
-            intent.putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-            )
+                        Clock.schedule_once(
+                            lambda dt: setattr(
+                                app.status,
+                                "text",
+                                "Ошибка Android " + str(error) + ": " + message
+                            ), 0
+                        )
 
-            intent.putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE,
-                "ru-RU"
-            )
+                    @java_method("(Landroid/os/Bundle;)V")
+                    def onResults(self, results):
+                        matches = results.getStringArrayList(
+                            SpeechRecognizer.RESULTS_RECOGNITION
+                        )
 
-            intent.putExtra(
-                RecognizerIntent.EXTRA_PARTIAL_RESULTS,
-                False
-            )
+                        if matches is not None and matches.size() > 0:
+                            recognized = str(matches.get(0))
+                            Clock.schedule_once(
+                                lambda dt: app.voice_text(recognized), 0
+                            )
 
-            self.status.text = "Запускаю микрофон..."
+                    @java_method("(Landroid/os/Bundle;)V")
+                    def onPartialResults(self, results):
+                        pass
 
-            self.recognizer.startListening(intent)
+                    @java_method("(ILandroid/os/Bundle;)V")
+                    def onEvent(self, event_type, params):
+                        pass
 
-        except Exception as e:
-            self.status.text = "Ошибка распознавания: " + str(e)
+                self.listener = Listener()
+
+                self.recognizer = SpeechRecognizer.createSpeechRecognizer(
+                    activity
+                )
+
+                self.recognizer.setRecognitionListener(self.listener)
+
+                intent = Intent(
+                    RecognizerIntent.ACTION_RECOGNIZE_SPEECH
+                )
+
+                intent.putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                )
+
+                intent.putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE,
+                    "ru-RU"
+                )
+
+                intent.putExtra(
+                    RecognizerIntent.EXTRA_PARTIAL_RESULTS,
+                    False
+                )
+
+                self.status.text = "Запускаю микрофон..."
+                self.recognizer.startListening(intent)
+
+            except Exception as e:
+                Clock.schedule_once(
+                    lambda dt: setattr(
+                        self.status,
+                        "text",
+                        "Ошибка распознавания: " + str(e)
+                    ), 0
+                )
+
+        create_on_main_thread()
 
     def voice_text(self, recognized):
 
