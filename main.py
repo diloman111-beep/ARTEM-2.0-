@@ -13,6 +13,9 @@ class ArtemApp(App):
         self.is_running = False
         self.recognizer = None
         self.listener = None
+        self.tts = None
+        self.tts_listener = None
+        self.tts_ready = False
 
         layout = BoxLayout(
             orientation="vertical",
@@ -65,15 +68,164 @@ class ArtemApp(App):
 
         return layout
 
+    def on_start(self):
+        self.init_tts()
+
+    # =================================
+    # ГОЛОСОВОЙ ДВИЖОК ANDROID
+    # =================================
+
+    def init_tts(self):
+        from android.runnable import run_on_ui_thread
+
+        app = self
+
+        @run_on_ui_thread
+        def create_tts():
+            try:
+                from jnius import (
+                    autoclass,
+                    PythonJavaClass,
+                    java_method
+                )
+
+                TextToSpeech = autoclass(
+                    "android.speech.tts.TextToSpeech"
+                )
+
+                PythonActivity = autoclass(
+                    "org.kivy.android.PythonActivity"
+                )
+
+                activity = PythonActivity.mActivity
+
+                class InitListener(PythonJavaClass):
+                    __javainterfaces__ = [
+                        "android/speech/tts/TextToSpeech$OnInitListener"
+                    ]
+                    __javacontext__ = "app"
+
+                    @java_method("(I)V")
+                    def onInit(self, status):
+                        Clock.schedule_once(
+                            lambda dt: app.on_tts_init(status),
+                            0
+                        )
+
+                self.tts_listener = InitListener()
+
+                self.tts = TextToSpeech(
+                    activity,
+                    self.tts_listener
+                )
+
+                self.status.text = "Подключаю голос..."
+
+            except Exception as e:
+                self.status.text = (
+                    "Ошибка голосового движка: " + str(e)
+                )
+
+        create_tts()
+
+    def on_tts_init(self, status):
+        try:
+            from jnius import autoclass
+
+            TextToSpeech = autoclass(
+                "android.speech.tts.TextToSpeech"
+            )
+
+            Locale = autoclass("java.util.Locale")
+
+            if status != TextToSpeech.SUCCESS:
+                self.status.text = "Не удалось запустить голос"
+                return
+
+            result = self.tts.setLanguage(
+                Locale("ru", "RU")
+            )
+
+            if result == TextToSpeech.LANG_MISSING_DATA:
+                self.status.text = "Не установлен русский голос"
+                return
+
+            if result == TextToSpeech.LANG_NOT_SUPPORTED:
+                self.status.text = "Русский язык не поддерживается"
+                return
+
+            # Более низкая высота голоса
+            self.tts.setPitch(0.85)
+            self.tts.setSpeechRate(0.95)
+
+            self.tts_ready = True
+
+            self.status.text = (
+                "АРТЁМ 2.0 готов! Голос подключён."
+            )
+
+        except Exception as e:
+            self.status.text = (
+                "Ошибка настройки голоса: " + str(e)
+            )
+
+    def speak(self, text):
+        if not self.tts_ready or self.tts is None:
+            return
+
+        from android.runnable import run_on_ui_thread
+
+        @run_on_ui_thread
+        def say():
+            try:
+                from jnius import autoclass
+
+                TextToSpeech = autoclass(
+                    "android.speech.tts.TextToSpeech"
+                )
+
+                Bundle = autoclass("android.os.Bundle")
+
+                params = Bundle()
+
+                self.tts.speak(
+                    text,
+                    TextToSpeech.QUEUE_FLUSH,
+                    params,
+                    "artem_reply"
+                )
+
+            except Exception as e:
+                Clock.schedule_once(
+                    lambda dt: setattr(
+                        self.status,
+                        "text",
+                        "Ошибка произношения: " + str(e)
+                    ),
+                    0
+                )
+
+        say()
+
+    # =================================
+    # ЗАПУСК И ОСТАНОВКА
+    # =================================
+
     def start_artem(self, instance):
         self.is_running = not self.is_running
 
         if self.is_running:
             self.status.text = "АРТЁМ 2.0 запущен!"
             self.start_button.text = "ОСТАНОВИТЬ АРТЁМ"
+            self.speak("Артём два точка ноль запущен. Я готов.")
         else:
             self.status.text = "АРТЁМ остановлен."
             self.start_button.text = "ЗАПУСТИТЬ АРТЁМ"
+            self.speak("Работа остановлена.")
+
+    # =================================
+    # РАСПОЗНАВАНИЕ РЕЧИ
+    # =================================
 
     def start_listening(self, instance):
 
@@ -105,19 +257,16 @@ class ArtemApp(App):
     def permission_result(self, permissions, grants):
         if grants and grants[0]:
             Clock.schedule_once(
-                lambda dt: self.create_recognizer(), 0
+                lambda dt: self.create_recognizer(),
+                0
             )
         else:
-            Clock.schedule_once(
-                lambda dt: setattr(
-                    self.status,
-                    "text",
-                    "Нет разрешения на микрофон!"
-                ), 0
-            )
+            self.status.text = "Нет разрешения на микрофон!"
 
     def create_recognizer(self):
         from android.runnable import run_on_ui_thread
+
+        app = self
 
         @run_on_ui_thread
         def create_on_main_thread():
@@ -131,10 +280,15 @@ class ArtemApp(App):
                 SpeechRecognizer = autoclass(
                     "android.speech.SpeechRecognizer"
                 )
+
                 RecognizerIntent = autoclass(
                     "android.speech.RecognizerIntent"
                 )
-                Intent = autoclass("android.content.Intent")
+
+                Intent = autoclass(
+                    "android.content.Intent"
+                )
+
                 PythonActivity = autoclass(
                     "org.kivy.android.PythonActivity"
                 )
@@ -142,14 +296,14 @@ class ArtemApp(App):
                 activity = PythonActivity.mActivity
 
                 if not SpeechRecognizer.isRecognitionAvailable(activity):
-                    self.status.text = "Распознавание речи недоступно!"
+                    self.status.text = (
+                        "Распознавание речи недоступно!"
+                    )
                     return
 
                 if self.recognizer is not None:
                     self.recognizer.destroy()
                     self.recognizer = None
-
-                app = self
 
                 class Listener(PythonJavaClass):
                     __javainterfaces__ = [
@@ -161,8 +315,11 @@ class ArtemApp(App):
                     def onReadyForSpeech(self, params):
                         Clock.schedule_once(
                             lambda dt: setattr(
-                                app.status, "text", "Слушаю тебя..."
-                            ), 0
+                                app.status,
+                                "text",
+                                "Слушаю тебя..."
+                            ),
+                            0
                         )
 
                     @java_method("()V")
@@ -200,15 +357,18 @@ class ArtemApp(App):
                         }
 
                         message = messages.get(
-                            int(error), "Неизвестная ошибка"
+                            int(error),
+                            "Неизвестная ошибка"
                         )
 
                         Clock.schedule_once(
                             lambda dt: setattr(
                                 app.status,
                                 "text",
-                                "Ошибка Android " + str(error) + ": " + message
-                            ), 0
+                                "Ошибка Android "
+                                + str(error) + ": " + message
+                            ),
+                            0
                         )
 
                     @java_method("(Landroid/os/Bundle;)V")
@@ -219,8 +379,10 @@ class ArtemApp(App):
 
                         if matches is not None and matches.size() > 0:
                             recognized = str(matches.get(0))
+
                             Clock.schedule_once(
-                                lambda dt: app.voice_text(recognized), 0
+                                lambda dt: app.voice_text(recognized),
+                                0
                             )
 
                     @java_method("(Landroid/os/Bundle;)V")
@@ -233,11 +395,13 @@ class ArtemApp(App):
 
                 self.listener = Listener()
 
-                self.recognizer = SpeechRecognizer.createSpeechRecognizer(
-                    activity
+                self.recognizer = (
+                    SpeechRecognizer.createSpeechRecognizer(activity)
                 )
 
-                self.recognizer.setRecognitionListener(self.listener)
+                self.recognizer.setRecognitionListener(
+                    self.listener
+                )
 
                 intent = Intent(
                     RecognizerIntent.ACTION_RECOGNIZE_SPEECH
@@ -259,6 +423,7 @@ class ArtemApp(App):
                 )
 
                 self.status.text = "Запускаю микрофон..."
+
                 self.recognizer.startListening(intent)
 
             except Exception as e:
@@ -267,22 +432,29 @@ class ArtemApp(App):
                         self.status,
                         "text",
                         "Ошибка распознавания: " + str(e)
-                    ), 0
+                    ),
+                    0
                 )
 
         create_on_main_thread()
 
+    # =================================
+    # ПОЛУЧЕНИЕ РАСПОЗНАННОЙ РЕЧИ
+    # =================================
+
     def voice_text(self, recognized):
-
         self.message.text = recognized
-
         self.status.text = "Ты сказал: " + recognized
-
         self.send_message(None)
+
+    # =================================
+    # ОБРАБОТКА СООБЩЕНИЙ
+    # =================================
 
     def send_message(self, instance):
 
-        message = self.message.text.strip().lower()
+        original = self.message.text.strip()
+        message = original.lower()
 
         if not message:
             self.status.text = "Напиши сообщение!"
@@ -302,10 +474,16 @@ class ArtemApp(App):
             answer = "Меня зовут Артём 2.0."
 
         elif "время" in message:
-            answer = "Сейчас " + datetime.now().strftime("%H:%M")
+            answer = (
+                "Сейчас "
+                + datetime.now().strftime("%H:%M")
+            )
 
         elif "помощь" in message:
-            answer = "Я умею здороваться и отвечать на простые вопросы."
+            answer = (
+                "Я умею здороваться и отвечать "
+                "на простые вопросы."
+            )
 
         elif "спасибо" in message:
             answer = "Всегда пожалуйста!"
@@ -314,15 +492,33 @@ class ArtemApp(App):
             answer = "До встречи!"
 
         else:
-            answer = "Я получил твоё сообщение: " + message
+            answer = "Я получил твоё сообщение: " + original
 
         self.status.text = "АРТЁМ: " + answer
         self.message.text = ""
 
+        # Произносим каждый ответ
+        self.speak(answer)
+
+    # =================================
+    # ЗАВЕРШЕНИЕ ПРИЛОЖЕНИЯ
+    # =================================
+
     def on_stop(self):
+
         if self.recognizer is not None:
             try:
                 self.recognizer.destroy()
+                self.recognizer = None
+            except Exception:
+                pass
+
+        if self.tts is not None:
+            try:
+                self.tts.stop()
+                self.tts.shutdown()
+                self.tts = None
+                self.tts_ready = False
             except Exception:
                 pass
 
