@@ -42,7 +42,8 @@ jobs:
       - name: Build APK
         run: |
           export ANDROIDSDK="$ANDROID_HOME"
-          buildozer -v android debug
+          echo "===== BUILD LOG START ====="
+          buildozer -v android debug 2>buildozer -v android debug1 | tee build.log
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
